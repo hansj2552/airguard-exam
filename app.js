@@ -554,7 +554,6 @@ function loadFallbackData(sido) {
   renderCards();
 }
 
-// ④ 로그아웃 및 계정 전환 시 이전 요청 캐시 오염 차단
 async function refreshSavedStationsLiveData() {
   const favItems = Object.values(favorites);
   if (favItems.length === 0 || !currentUser) return;
@@ -586,7 +585,6 @@ function getStationKey(item) {
   return `${item.sidoName || selectedSido}_${item.stationName}`.replace(/[.#$/[\]]/g, "_");
 }
 
-// ① 개별 측정소의 isSample만 기준으로 샘플 여부 판별
 function toggleCompare(item) {
   if (item.isSample) {
     showToast("샘플 데이터는 비교 기능에서 제외됩니다.");
@@ -676,6 +674,7 @@ $("open-compare-modal-btn").onclick = () => {
 
   const o3Row = compareList.map((c) => `<td>${escapeHtml(c.o3Value)} ppm</td>`).join("");
   const khaiRow = compareList.map((c) => `<td>${escapeHtml(c.khaiValue)}</td>`).join("");
+  const timeRow = compareList.map((c) => `<td style="font-size:12px;">${escapeHtml(c.dataTime || "-")}</td>`).join("");
 
   $("compare-table-wrap").innerHTML = `
     <table class="compare-table">
@@ -686,6 +685,7 @@ $("open-compare-modal-btn").onclick = () => {
         <tr><td>초미세먼지 (PM2.5)</td>${pm25Row}</tr>
         <tr><td>오존 (O₃)</td>${o3Row}</tr>
         <tr><td>통합대기지수</td>${khaiRow}</tr>
+        <tr><td>관측 시각</td>${timeRow}</tr>
       </tbody>
     </table>
   `;
@@ -788,7 +788,6 @@ function renderCards() {
     const card = document.createElement("article");
     card.className = "air-card";
     card.style.borderTop = `4px solid ${meta.color}`;
-    // ③ 메모와 관측 시각·갱신 실패 안내를 별도 영역으로 함께 표시
     card.innerHTML = `
       <div class="air-card-top">
         <div>
@@ -826,7 +825,6 @@ function renderCards() {
   });
 }
 
-// ② & ③ 부분 미측정 보수적 추천 + 오래된(갱신 실패) 수치 행동 가이드 제한
 function buildActionGuide(item) {
   if (item.isSample) {
     return `
@@ -872,9 +870,9 @@ function buildActionGuide(item) {
   const isO3High = o3 !== null && o3 >= 0.09;
   const hasPartialMissing = !hasPm10 || !hasPm25 || !hasO3;
 
-  // 위험 수치가 확인되면 즉시 경고 우선, 위험 수치가 없어도 일부 누락이 있으면 안전 단정 대신 '판단 제한' 표시
   const vent = isVeryBad ? "🚫 환기 자제"
     : isBad ? "⚠️ 10분 이내 환기"
+    : isO3High ? "☀️ 오존 주의(환기 자제)"
     : hasPartialMissing ? "⚪ 판단 제한 (미측정)"
     : "✅ 자연 환기 권장";
 
@@ -901,7 +899,7 @@ function buildActionGuide(item) {
   } else if (isBad) {
     summary = "대기질이 나쁨 수준입니다. 외출 시 보건용 마스크를 착용하고 귀가 후 손을 씻으세요.";
   } else if (isO3High) {
-    summary = "오존 농도가 높습니다. 햇볕이 강한 오후 시간대 야외 활동을 자제하세요.";
+    summary = "오존 농도가 높습니다. 햇볕이 강한 오후 시간대 야외 활동과 환기를 자제하세요.";
   } else if (hasPartialMissing) {
     summary = `확인된 항목은 양호하나 ${missingLabels} 수치가 미측정 상태이므로 안전 여부를 단정할 수 없습니다. 인접 측정소 정보를 함께 확인하세요.`;
   } else {
