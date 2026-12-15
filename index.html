@@ -54,6 +54,7 @@
           </div>
         </div>
         <div class="nav-user">
+          <button type="button" id="theme-toggle-btn" class="theme-btn" title="다크/라이트 모드 전환">🌙 다크모드</button>
           <div class="user-pill">
             <span id="user-avatar" class="user-avatar">U</span>
             <span class="user-name"><strong id="user-display-name">사용자</strong>님</span>
@@ -63,8 +64,9 @@
       </div>
     </nav>
 
-    <header class="hero-section">
+    <header id="hero-section" class="hero-section theme-normal">
       <div class="hero-inner">
+        <span id="dynamic-status-pill" class="dynamic-status-pill">🌤️ 현재 조회 지역 평균 대기질: 분석 중</span>
         <h1 id="hero-title">실시간 대기질 대시보드</h1>
         <p>기본 관심 지역: <strong id="default-sido-label">서울</strong> · 실시간 미세먼지(PM10)·초미세먼지(PM2.5)·오존 농도를 확인하세요.</p>
         <div class="main-tabs">
@@ -91,11 +93,11 @@
           <div class="kpi-card">
             <span class="kpi-label">최신 관측 시각</span>
             <strong id="kpi-time" class="kpi-value small">-</strong>
-            <span class="kpi-sub">한국환경공단 제공</span>
+            <span id="kpi-sub" class="kpi-sub">한국환경공단 제공</span>
           </div>
         </div>
 
-        <!-- 1번 기능: 시·도별 대기질 등급 분포 비율 바 -->
+        <!-- 대기질 등급 분포 비율 바 -->
         <div id="grade-dist-card" class="dist-card">
           <div class="dist-header">
             <strong>📊 실시간 대기질 등급 분포 현황</strong>
@@ -136,12 +138,32 @@
           <label for="search-input">측정소명 / 메모 검색</label>
           <input type="text" id="search-input" placeholder="동/구 측정소명(예: 성동구, 강남구) 또는 메모 검색..." />
         </div>
-        <div class="result-summary">표시 <strong id="visible-count">0</strong>곳</div>
+        <div class="result-summary">가나다순 · 표시 <strong id="visible-count">0</strong>곳</div>
+      </section>
+
+      <!-- 한글 초성 인덱스 버튼 바 -->
+      <section class="chosung-bar">
+        <span class="chosung-title">🔤 초성 빠른 찾기</span>
+        <div id="chosung-buttons" class="chosung-list"></div>
       </section>
 
       <!-- 카드 리스트 -->
       <div id="card-grid" class="card-grid"></div>
     </main>
+
+    <!-- 하단 고정 다중 측정소 비교 트레이 (Compare Tray) -->
+    <div id="compare-tray" class="compare-tray hidden">
+      <div class="compare-tray-inner">
+        <div class="compare-tray-left">
+          <span class="compare-badge">⚖️ 비교함 (<strong id="compare-count">0</strong>/3)</span>
+          <div id="compare-chips" class="compare-chips"></div>
+        </div>
+        <div class="compare-tray-actions">
+          <button type="button" id="clear-compare-btn" class="secondary-btn small-btn">비우기</button>
+          <button type="button" id="open-compare-modal-btn" class="primary-btn small-btn">📊 나란히 비교하기</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- 상세 및 맞춤 행동 가이드 + 한줄 메모 모달 -->
@@ -154,7 +176,7 @@
         <p id="modal-data-time" class="modal-info">관측 시각: -</p>
         <div id="modal-metrics" class="metrics-grid modal-metrics"></div>
 
-        <!-- 2번 기능: 환기 · 마스크 · 야외활동 자동 추천 가이드 -->
+        <!-- 환기 · 마스크 · 야외활동 자동 추천 가이드 -->
         <div id="modal-action-guide" class="action-guide-box"></div>
 
         <div class="memo-editor-box">
@@ -165,6 +187,19 @@
             <button type="button" id="modal-save-memo-btn" class="primary-btn">💾 한줄 메모 저장하기</button>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 다중 측정소 나란히 비교 모달 -->
+  <div id="compare-modal" class="modal-backdrop hidden">
+    <div class="modal-box compare-modal-box">
+      <button type="button" id="compare-modal-close-btn" class="modal-close">✕</button>
+      <div class="modal-body">
+        <span class="type-tag">MULTI-STATION COMPARE</span>
+        <h2>⚖️ 선택 측정소 대기질 나란히 비교</h2>
+        <p class="modal-info">최대 3개 측정소의 미세먼지·초미세먼지·오존 농도를 한눈에 대조합니다.</p>
+        <div id="compare-table-wrap" class="compare-table-wrap"></div>
       </div>
     </div>
   </div>
