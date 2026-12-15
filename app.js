@@ -186,7 +186,7 @@ $("nav-live").onclick = () => {
   activeTab = "live";
   $("nav-live").classList.add("active");
   $("nav-saved").classList.remove("active");
-  $("kpi-strip").classList.remove("hidden");
+  $("kpi-section").classList.remove("hidden");
   $("sido-control").classList.remove("hidden");
   renderCards();
 };
@@ -195,10 +195,33 @@ $("nav-saved").onclick = () => {
   activeTab = "saved";
   $("nav-saved").classList.add("active");
   $("nav-live").classList.remove("active");
-  $("kpi-strip").classList.add("hidden");
+  $("kpi-section").classList.add("hidden");
   $("sido-control").classList.add("hidden");
   renderCards();
 };
+
+// 1번 기능: 등급별 비율 바 업데이트
+function updateGradeDistribution(items) {
+  const total = items.length || 1;
+  let c1 = 0, c2 = 0, c3 = 0, c4 = 0;
+  items.forEach((i) => {
+    const g = String(i.pm10Grade || "2");
+    if (g === "1") c1++;
+    else if (g === "3") c3++;
+    else if (g === "4") c4++;
+    else c2++;
+  });
+  $("bar-good").style.width = `${(c1 / total) * 100}%`;
+  $("bar-normal").style.width = `${(c2 / total) * 100}%`;
+  $("bar-bad").style.width = `${(c3 / total) * 100}%`;
+  $("bar-very-bad").style.width = `${(c4 / total) * 100}%`;
+  $("dist-legend").innerHTML = `
+    <span><i class="dot good"></i>좋음 ${c1}곳</span>
+    <span><i class="dot normal"></i>보통 ${c2}곳</span>
+    <span><i class="dot bad"></i>나쁨 ${c3}곳</span>
+    <span><i class="dot very-bad"></i>매우나쁨 ${c4}곳</span>
+  `;
+}
 
 async function fetchAirQuality(sido) {
   $("card-grid").innerHTML = `<div class="empty-state"><h3>📡 ${sido} 실시간 측정 데이터를 불러오는 중...</h3></div>`;
@@ -215,6 +238,8 @@ async function fetchAirQuality(sido) {
     const avg = valid.length ? Math.round(valid.reduce((a, b) => a + b, 0) / valid.length) : "-";
     $("kpi-avg-pm10").textContent = `${avg} ㎍/㎥`;
     $("kpi-time").textContent = airList[0]?.dataTime || "실시간";
+
+    updateGradeDistribution(airList);
     renderCards();
   } catch (err) {
     $("card-grid").innerHTML = `<div class="empty-state"><h3>데이터를 불러오지 못했습니다.</h3><p>${err.message}</p></div>`;
@@ -297,7 +322,7 @@ function renderCards() {
         <div class="metric-box"><span>오존(O₃)</span><strong>${item.o3Value || "-"} ppm</strong></div>
         <div class="metric-box"><span>통합대기지수</span><strong>${item.khaiValue || "-"}</strong></div>
       </div>
-      ${saved?.memo ? `<div class="saved-memo-preview"><p>📝 "${saved.memo}"</p></div>` : `<div class="card-footer-hint">측정 시각: ${item.dataTime || "-"} · 클릭하여 메모 작성</div>`}
+      ${saved?.memo ? `<div class="saved-memo-preview"><p>📝 "${saved.memo}"</p></div>` : `<div class="card-footer-hint">측정 시각: ${item.dataTime || "-"} · 클릭하여 가이드 및 메모</div>`}
     `;
     card.querySelector(".fav-star-btn").onclick = (e) => {
       e.stopPropagation();
@@ -306,6 +331,34 @@ function renderCards() {
     card.onclick = () => openModal(item);
     grid.appendChild(card);
   });
+}
+
+// 2번 기능: 수치 기반 맞춤 행동 가이드 계산
+function buildActionGuide(item) {
+  const pm10 = Number(item.pm10Value) || 0;
+  const pm25 = Number(item.pm25Value) || 0;
+  const o3 = Number(item.o3Value) || 0;
+  const isBad = pm10 > 80 || pm25 > 35;
+  const isVeryBad = pm10 > 150 || pm25 > 75;
+
+  const vent = isVeryBad ? "🚫 환기 자제" : isBad ? "⚠️ 10분 이내 환기" : "✅ 자연 환기 권장";
+  const mask = isVeryBad ? "😷 KF94 필수" : isBad ? "😷 KF80/94 권장" : "😊 착용 불필요";
+  const outdoor = o3 >= 0.09 ? "☀️ 오후 야외 주의" : isBad ? "🏃 격렬한 운동 자제" : "🌳 야외 활동 적합";
+  const summary = isVeryBad
+    ? "미세먼지·초미세먼지 농도가 매우 높습니다. 창문을 닫고 공기청정기를 가동하세요."
+    : isBad
+    ? "대기질이 나쁨 수준입니다. 외출 시 보건용 마스크를 착용하고 귀가 후 손을 씻으세요."
+    : "전반적으로 쾌적한 대기 상태입니다. 실내 환기와 가벼운 야외 산책을 추천합니다.";
+
+  return `
+    <h4>🧭 실시간 수치 기반 맞춤 행동 가이드</h4>
+    <div class="guide-badges">
+      <div class="guide-pill"><span>실내 환기</span><strong>${vent}</strong></div>
+      <div class="guide-pill"><span>마스크 추천</span><strong>${mask}</strong></div>
+      <div class="guide-pill"><span>야외 활동</span><strong>${outdoor}</strong></div>
+    </div>
+    <p class="guide-summary">${summary}</p>
+  `;
 }
 
 function openModal(item) {
@@ -321,6 +374,7 @@ function openModal(item) {
     <div class="metric-box"><span>오존 (O₃)</span><strong>${item.o3Value || "-"} ppm</strong></div>
     <div class="metric-box"><span>통합대기환경수치</span><strong>${item.khaiValue || "-"}</strong></div>
   `;
+  $("modal-action-guide").innerHTML = buildActionGuide(item);
   $("memo-textarea").value = saved?.memo || "";
   $("modal-fav-btn").textContent = saved ? "🗑️ 관심 목록에서 삭제" : "⭐ 관심 측정소 등록";
   $("detail-modal").classList.remove("hidden");
