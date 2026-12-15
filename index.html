@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AIRGUARD - 우리동네 스마트 대기질 케어</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="toast" class="toast-banner hidden"></div>
+
+  <!-- 로그인 / 회원가입 화면 -->
+  <div id="auth-view" class="auth-wrapper">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <span class="brand-badge">AIRGUARD REALTIME</span>
+        <h1>우리동네 스마트 대기질 케어</h1>
+        <p>한국환경공단 에어코리아 실시간 측정 데이터를 조회하고<br />내 관심 측정소와 외출 컨디션 메모를 관리하세요.</p>
+      </div>
+
+      <div class="auth-tabs">
+        <button type="button" id="tab-login" class="active">로그인</button>
+        <button type="button" id="tab-signup">회원가입</button>
+      </div>
+
+      <form id="auth-form" class="auth-form" novalidate>
+        <div id="name-group" class="form-group hidden">
+          <label for="display-name">이름 (사용자 표시명)</label>
+          <input type="text" id="display-name" placeholder="예: 한서진" />
+        </div>
+        <div class="form-group">
+          <label for="email">이메일 (ID)</label>
+          <input type="email" id="email" placeholder="example@email.com" />
+        </div>
+        <div class="form-group">
+          <label for="password">비밀번호</label>
+          <input type="password" id="password" placeholder="6자리 이상 입력" />
+        </div>
+        <div id="auth-error" class="auth-error hidden"></div>
+        <button type="submit" id="auth-submit-btn" class="primary-btn">로그인하고 대기질 확인하기</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 메인 서비스 화면 -->
+  <div id="app-view" class="app-shell hidden">
+    <nav class="top-navbar">
+      <div class="nav-inner">
+        <div class="nav-logo" id="logo-btn">
+          <span class="logo-icon">🍃</span>
+          <div>
+            <strong>AIRGUARD</strong>
+            <span class="logo-sub">에어코리아 실시간 대기환경 모니터링</span>
+          </div>
+        </div>
+        <div class="nav-user">
+          <div class="user-pill">
+            <span id="user-avatar" class="user-avatar">U</span>
+            <span class="user-name"><strong id="user-display-name">사용자</strong>님</span>
+          </div>
+          <button type="button" id="logout-btn" class="logout-btn">로그아웃</button>
+        </div>
+      </div>
+    </nav>
+
+    <header class="hero-section">
+      <div class="hero-inner">
+        <h1 id="hero-title">실시간 대기질 대시보드</h1>
+        <p>기본 관심 지역: <strong id="default-sido-label">서울</strong> · 실시간 미세먼지(PM10)·초미세먼지(PM2.5)·오존 농도를 확인하세요.</p>
+        <div class="main-tabs">
+          <button type="button" id="nav-live" class="main-tab active">📡 시·도별 실시간 측정소</button>
+          <button type="button" id="nav-saved" class="main-tab">⭐ 내 관심 측정소 <span id="fav-count" class="count-badge">0</span></button>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-container">
+      <!-- KPI 요약 -->
+      <section id="kpi-strip" class="kpi-strip">
+        <div class="kpi-card">
+          <span class="kpi-label">조회 지역</span>
+          <strong id="kpi-sido" class="kpi-value">서울</strong>
+          <span id="kpi-total-stations" class="kpi-sub">측정소 불러오는 중...</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">평균 미세먼지(PM10)</span>
+          <strong id="kpi-avg-pm10" class="kpi-value">- ㎍/㎥</strong>
+          <span id="kpi-sub-avg" class="kpi-sub">실시간 관측 평균치</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">최신 관측 시각</span>
+          <strong id="kpi-time" class="kpi-value small">-</strong>
+          <span class="kpi-sub">한국환경공단 제공</span>
+        </div>
+      </section>
+
+      <!-- 필터 바 -->
+      <section class="control-bar">
+        <div id="sido-control" class="control-item">
+          <label for="sido-select">시·도 선택</label>
+          <div class="sido-pin-row">
+            <select id="sido-select"></select>
+            <button type="button" id="pin-sido-btn" class="pin-btn">📍 기본 동네 고정</button>
+          </div>
+        </div>
+        <div class="control-item">
+          <label for="grade-filter">미세먼지 등급 필터</label>
+          <select id="grade-filter">
+            <option value="ALL">전체 등급 보기</option>
+            <option value="GOOD">😊 좋음 (1등급)만</option>
+            <option value="BAD">😷 나쁨 이상 (3~4등급)</option>
+          </select>
+        </div>
+        <div class="control-item search-box">
+          <label for="search-input">측정소명 / 메모 검색</label>
+          <input type="text" id="search-input" placeholder="동/구 측정소명(예: 성동구, 강남구) 또는 메모 검색..." />
+        </div>
+        <div class="result-summary">표시 <strong id="visible-count">0</strong>곳</div>
+      </section>
+
+      <!-- 카드 리스트 -->
+      <div id="card-grid" class="card-grid"></div>
+    </main>
+  </div>
+
+  <!-- 상세 및 한줄 메모 모달 -->
+  <div id="detail-modal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <button type="button" id="modal-close-btn" class="modal-close">✕</button>
+      <div class="modal-body">
+        <span id="modal-sido-tag" class="type-tag">서울 측정소</span>
+        <h2 id="modal-station-title">측정소명</h2>
+        <p id="modal-data-time" class="modal-info">관측 시각: -</p>
+        <div id="modal-metrics" class="metrics-grid modal-metrics"></div>
+
+        <div class="memo-editor-box">
+          <h4>📝 나만의 동네 공기질 · 외출 한줄 메모</h4>
+          <textarea id="memo-textarea" rows="3" placeholder="예: 출근길 역 주변이라 미세먼지 나쁨일 땐 KF94 마스크 필수!"></textarea>
+          <div class="modal-actions">
+            <button type="button" id="modal-fav-btn" class="secondary-btn">⭐ 관심 측정소 등록</button>
+            <button type="button" id="modal-save-memo-btn" class="primary-btn">💾 한줄 메모 저장하기</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
