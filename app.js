@@ -1,20 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import {
-  getAuth,
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  updateProfile,
-  onAuthStateChanged,
-  signOut
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import {
-  getDatabase,
-  ref,
-  onValue,
-  set,
-  remove,
-  update
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getDatabase, ref, onValue, set, remove, update } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDz1v0Duzh7-T2MduYl3l1vNUUYrIqZOYg",
@@ -229,7 +215,6 @@ async function fetchAirQuality(sido) {
     const avg = valid.length ? Math.round(valid.reduce((a, b) => a + b, 0) / valid.length) : "-";
     $("kpi-avg-pm10").textContent = `${avg} ㎍/㎥`;
     $("kpi-time").textContent = airList[0]?.dataTime || "실시간";
-
     renderCards();
   } catch (err) {
     $("card-grid").innerHTML = `<div class="empty-state"><h3>데이터를 불러오지 못했습니다.</h3><p>${err.message}</p></div>`;
@@ -291,7 +276,6 @@ function renderCards() {
     const key = getStationKey(item);
     const saved = favorites[key];
     const meta = GRADE_INFO[String(item.pm10Grade)] || GRADE_INFO["2"];
-
     const card = document.createElement("article");
     card.className = "air-card";
     card.style.borderTop = `4px solid ${meta.color}`;
@@ -315,7 +299,6 @@ function renderCards() {
       </div>
       ${saved?.memo ? `<div class="saved-memo-preview"><p>📝 "${saved.memo}"</p></div>` : `<div class="card-footer-hint">측정 시각: ${item.dataTime || "-"} · 클릭하여 메모 작성</div>`}
     `;
-
     card.querySelector(".fav-star-btn").onclick = (e) => {
       e.stopPropagation();
       toggleFavorite(item);
@@ -357,3 +340,24 @@ $("modal-save-memo-btn").onclick = async () => {
   const key = getStationKey(modalStation);
   const targetRef = ref(db, `air_users/${currentUser.uid}/favorites/${key}`);
   const memoText = $("memo-textarea").value.trim();
+
+  if (favorites[key]) {
+    await update(targetRef, { memo: memoText });
+  } else {
+    await set(targetRef, {
+      key,
+      sidoName: modalStation.sidoName || selectedSido,
+      stationName: modalStation.stationName,
+      pm10Value: modalStation.pm10Value || "-",
+      pm25Value: modalStation.pm25Value || "-",
+      pm10Grade: modalStation.pm10Grade || "2",
+      o3Value: modalStation.o3Value || "-",
+      khaiValue: modalStation.khaiValue || "-",
+      dataTime: modalStation.dataTime || "",
+      memo: memoText
+    });
+  }
+  showToast("측정소 한줄 메모가 저장되었습니다!");
+  $("detail-modal").classList.add("hidden");
+};
+// END
