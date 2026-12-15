@@ -21,7 +21,6 @@ const SIDO_LIST = ["서울", "부산", "대구", "인천", "광주", "대전", "
 const CHOSUNG_LIST = ["전체", "ㄱ", "ㄴ", "ㄷ", "ㄹ", "ㅁ", "ㅂ", "ㅅ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ"];
 const CHOSUNG_MAP = ["ㄱ", "ㄱ", "ㄴ", "ㄷ", "ㄷ", "ㄹ", "ㅁ", "ㅂ", "ㅂ", "ㅅ", "ㅅ", "ㅇ", "ㅈ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ"];
 
-// ③ 측정값 없음(NONE) 상태 분리
 const GRADE_INFO = {
   "1": { label: "좋음", emoji: "😊", color: "#10b981", bg: "#ecfdf5", tip: "산책·환기하기 아주 좋은 공기입니다." },
   "2": { label: "보통", emoji: "🙂", color: "#3b82f6", bg: "#eff6ff", tip: "일상적인 야외 활동에 무리가 없습니다." },
@@ -37,16 +36,19 @@ let defaultSido = "서울";
 let activeTab = "live";
 let selectedChosung = "전체";
 let airList = [];
-let latestAirMap = {}; // ④ 최신 실시간 수치 캐시 맵
+let latestAirMap = {};
+let failedSidoSet = new Set();
 let favorites = {};
 let compareList = [];
 let modalStation = null;
-let unsubFavorites = null; // ⑤ Firebase 리스너 해제 함수
+let unsubFavorites = null;
 let unsubPrefs = null;
+let currentRequestId = 0;
+let isApiErrorState = false;
+let isFallbackMode = false;
 
 const $ = (id) => document.getElementById(id);
 
-// ⑥ XSS 방지를 위한 HTML 이스케이프
 function escapeHtml(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
@@ -56,7 +58,6 @@ function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
-// ③ 측정값 유효성 검사 헬퍼
 function isValidNumber(val) {
   if (val === null || val === undefined || val === "" || val === "-" || val === "통신장애") return false;
   return !isNaN(Number(val));
@@ -75,6 +76,12 @@ function resolveGrade(item) {
   return "NONE";
 }
 
+function getLatestDataTime(items) {
+  const times = items.map((i) => i.dataTime).filter((t) => t && typeof t === "string" && !t.includes("예비"));
+  if (times.length === 0) return "실시간";
+  return times.sort((a, b) => b.localeCompare(a))[0];
+}
+
 function getInitialChosung(text) {
   if (!text) return "";
   const code = text.trim().charCodeAt(0) - 0xac00;
@@ -86,10 +93,9 @@ function showToast(msg) {
   const el = $("toast");
   el.textContent = msg;
   el.classList.remove("hidden");
-  setTimeout(() => el.classList.add("hidden"), 2600);
+  setTimeout(() => el.classList.add("hidden"), 2800);
 }
 
-// 다크모드 초기화 및 토글
 if (localStorage.getItem("airguard_dark") === "true") {
   document.body.classList.add("dark-mode");
   $("theme-toggle-btn").textContent = "☀️ 라이트모드";
@@ -102,10 +108,16 @@ $("theme-toggle-btn").onclick = () => {
   showToast(isDark ? "다크모드가 적용되었습니다." : "라이트모드가 적용되었습니다.");
 };
 
-function applyDynamicHeroTheme(sido, avgPm10) {
+function applyDynamicHeroTheme(sido, avgPm10, statusOverride = null) {
   const hero = $("hero-section");
   const pill = $("dynamic-status-pill");
   hero.classList.remove("theme-good", "theme-normal", "theme-bad", "theme-very-bad");
+
+  if (statusOverride) {
+    hero.classList.add("theme-normal");
+    pill.textContent = statusOverride;
+    return;
+  }
 
   const val = Number(avgPm10);
   if (isNaN(val) || val <= 0) {
@@ -126,6 +138,26 @@ function applyDynamicHeroTheme(sido, avgPm10) {
     hero.classList.add("theme-very-bad");
     pill.textContent = `🚨 ${sido} 평균 대기질 '매우나쁨' (${val} ㎍/㎥) · 경고 테마`;
   }
+}
+
+function resetDashboardIndicators(sido, statusText) {
+  $("kpi-sido").textContent = sido;
+  $("kpi-total-stations").textContent = statusText;
+  $("kpi-avg-pm10").textContent = "- ㎍/㎥";
+  $("kpi-time").textContent = "-";
+  $("visible-count").textContent = "0";
+  $("bar-good").style.width = "0%";
+  $("bar-normal").style.width = "0%";
+  $("bar-bad").style.width = "0%";
+  $("bar-very-bad").style.width = "0%";
+  $("dist-legend").innerHTML = `
+    <span><i class="dot good"></i>좋음 0곳</span>
+    <span><i class="dot normal"></i>보통 0곳</span>
+    <span><i class="dot bad"></i>나쁨 0곳</span>
+    <span><i class="dot very-bad"></i>매우나쁨 0곳</span>
+  `;
+  renderChosungButtons([]);
+  applyDynamicHeroTheme(sido, null, `🌤️ ${sido} ${statusText}`);
 }
 
 SIDO_LIST.forEach((sido) => {
@@ -181,7 +213,11 @@ $("auth-form").onsubmit = async (e) => {
     if (authMode === "signup") {
       const cred = await createUserWithEmailAndPassword(auth, email, password);
       await updateProfile(cred.user, { displayName: name });
-      await set(ref(db, `air_users/${cred.user.uid}/profile`), { name, email, createdAt: new Date().toISOString() });
+      try {
+        await set(ref(db, `air_users/${cred.user.uid}/profile`), { name, email, createdAt: new Date().toISOString() });
+      } catch {
+        showToast("계정은 생성되었으나 프로필 DB 저장 중 일시 오류가 발생했습니다.");
+      }
       $("user-display-name").textContent = name;
       $("user-avatar").textContent = name[0].toUpperCase();
       $("hero-title").textContent = `${name}님의 실시간 대기질 대시보드`;
@@ -199,12 +235,18 @@ $("auth-form").onsubmit = async (e) => {
   }
 };
 
-// ⑤ 로그아웃 시 이전 사용자 상태 및 Firebase 리스너 완전 초기화
 function resetUserSessionState() {
+  currentRequestId++;
   if (unsubFavorites) { unsubFavorites(); unsubFavorites = null; }
   if (unsubPrefs) { unsubPrefs(); unsubPrefs = null; }
+  airList = [];
+  latestAirMap = {};
+  failedSidoSet.clear();
   favorites = {};
   compareList = [];
+  modalStation = null;
+  isApiErrorState = false;
+  isFallbackMode = false;
   selectedSido = "서울";
   defaultSido = "서울";
   activeTab = "live";
@@ -214,6 +256,9 @@ function resetUserSessionState() {
   $("grade-filter").value = "ALL";
   $("search-input").value = "";
   $("fav-count").textContent = "0";
+  $("memo-textarea").value = "";
+  $("detail-modal").classList.add("hidden");
+  $("compare-modal").classList.add("hidden");
   $("nav-live").classList.add("active");
   $("nav-saved").classList.remove("active");
   $("kpi-section").classList.remove("hidden");
@@ -248,8 +293,11 @@ onAuthStateChanged(auth, (user) => {
   unsubFavorites = onValue(ref(db, `air_users/${user.uid}/favorites`), (snap) => {
     favorites = snap.val() || {};
     $("fav-count").textContent = Object.keys(favorites).length;
-    refreshSavedStationsLiveData();
-    renderCards();
+    if (activeTab === "saved") {
+      refreshSavedStationsLiveData();
+    } else if (!isApiErrorState) {
+      renderCards();
+    }
   });
 
   if (unsubPrefs) unsubPrefs();
@@ -279,11 +327,15 @@ function updatePinButton() {
 
 $("pin-sido-btn").onclick = async () => {
   if (!currentUser) return;
-  await set(ref(db, `air_users/${currentUser.uid}/preferences/defaultSido`), selectedSido);
-  defaultSido = selectedSido;
-  $("default-sido-label").textContent = selectedSido;
-  updatePinButton();
-  showToast(`'${selectedSido}' 지역이 내 기본 동네로 고정되었습니다!`);
+  try {
+    await set(ref(db, `air_users/${currentUser.uid}/preferences/defaultSido`), selectedSido);
+    defaultSido = selectedSido;
+    $("default-sido-label").textContent = selectedSido;
+    updatePinButton();
+    showToast(`'${selectedSido}' 지역이 내 기본 동네로 고정되었습니다!`);
+  } catch (err) {
+    showToast(`기본 동네 저장 실패: ${err.message}`);
+  }
 };
 
 $("sido-select").onchange = (e) => {
@@ -293,8 +345,15 @@ $("sido-select").onchange = (e) => {
   fetchAirQuality(selectedSido);
 };
 
-$("grade-filter").onchange = renderCards;
-$("search-input").oninput = renderCards;
+$("grade-filter").onchange = () => {
+  if (activeTab === "live" && isApiErrorState) return;
+  renderCards();
+};
+
+$("search-input").oninput = () => {
+  if (activeTab === "live" && isApiErrorState) return;
+  renderCards();
+};
 
 $("nav-live").onclick = () => {
   activeTab = "live";
@@ -303,7 +362,11 @@ $("nav-live").onclick = () => {
   $("nav-saved").classList.remove("active");
   $("kpi-section").classList.remove("hidden");
   $("sido-control").classList.remove("hidden");
-  renderCards();
+  if (isApiErrorState) {
+    fetchAirQuality(selectedSido);
+  } else {
+    renderCards();
+  }
 };
 
 $("nav-saved").onclick = () => {
@@ -355,6 +418,7 @@ function renderChosungButtons(sourceList) {
       btn.disabled = true;
     }
     btn.onclick = () => {
+      if (activeTab === "live" && isApiErrorState) return;
       selectedChosung = ch;
       renderCards();
     };
@@ -362,7 +426,6 @@ function renderChosungButtons(sourceList) {
   });
 }
 
-// ① & ② 페이지네이션으로 전체 측정소 조회 + resultCode 검증 + 오류 세분화
 async function requestSidoPage(sido, pageNo, numOfRows = 100) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 9000);
@@ -396,37 +459,44 @@ async function requestSidoPage(sido, pageNo, numOfRows = 100) {
   }
 }
 
-async function fetchAirQuality(sido, retryCount = 0) {
-  // ① 조회 시작 시 이전 지역 데이터 즉시 초기화
+async function fetchAllSidoStations(sido) {
+  const firstBody = await requestSidoPage(sido, 1, 100);
+  const totalCount = Number(firstBody.totalCount) || 0;
+  let rawItems = firstBody.items ? (Array.isArray(firstBody.items) ? firstBody.items : [firstBody.items]) : [];
+
+  if (totalCount > rawItems.length) {
+    const totalPages = Math.ceil(totalCount / 100);
+    const pagePromises = [];
+    for (let p = 2; p <= totalPages; p++) {
+      pagePromises.push(requestSidoPage(sido, p, 100));
+    }
+    const restBodies = await Promise.all(pagePromises);
+    restBodies.forEach((b) => {
+      if (b.items) {
+        const arr = Array.isArray(b.items) ? b.items : [b.items];
+        rawItems = rawItems.concat(arr);
+      }
+    });
+  }
+  return rawItems;
+}
+
+async function fetchAirQuality(sido, retryCount = 0, reqId = ++currentRequestId) {
+  isApiErrorState = false;
+  isFallbackMode = false;
   airList = [];
-  $("kpi-sido").textContent = sido;
-  $("kpi-total-stations").textContent = "측정소 조회 중...";
-  $("kpi-avg-pm10").textContent = "- ㎍/㎥";
-  $("kpi-time").textContent = "-";
-  $("card-grid").innerHTML = `<div class="empty-state"><h3>📡 ${escapeHtml(sido)} 실시간 측정 데이터를 불러오는 중...</h3><p>${retryCount > 0 ? "서버 응답 지연으로 자동 재시도 중입니다..." : "잠시만 기다려 주세요."}</p></div>`;
+  resetDashboardIndicators(sido, "측정소 조회 중...");
+
+  if (activeTab === "live") {
+    $("card-grid").innerHTML = `<div class="empty-state"><h3>📡 ${escapeHtml(sido)} 실시간 측정 데이터를 불러오는 중...</h3><p>${retryCount > 0 ? "서버 응답 지연으로 자동 재시도 중입니다..." : "잠시만 기다려 주세요."}</p></div>`;
+  }
 
   try {
-    const firstBody = await requestSidoPage(sido, 1, 100);
-    const totalCount = Number(firstBody.totalCount) || 0;
-    let rawItems = firstBody.items ? (Array.isArray(firstBody.items) ? firstBody.items : [firstBody.items]) : [];
-
-    // ② totalCount가 100 초과 시 나머지 페이지 추가 조회
-    if (totalCount > rawItems.length) {
-      const totalPages = Math.ceil(totalCount / 100);
-      const pagePromises = [];
-      for (let p = 2; p <= totalPages; p++) {
-        pagePromises.push(requestSidoPage(sido, p, 100));
-      }
-      const restBodies = await Promise.all(pagePromises);
-      restBodies.forEach((b) => {
-        if (b.items) {
-          const arr = Array.isArray(b.items) ? b.items : [b.items];
-          rawItems = rawItems.concat(arr);
-        }
-      });
-    }
+    const rawItems = await fetchAllSidoStations(sido);
+    if (reqId !== currentRequestId) return;
 
     airList = rawItems.sort((a, b) => (a.stationName || "").localeCompare(b.stationName || "", "ko"));
+    failedSidoSet.delete(sido);
     airList.forEach((item) => {
       latestAirMap[getStationKey(item)] = item;
     });
@@ -436,61 +506,67 @@ async function fetchAirQuality(sido, retryCount = 0) {
     const valid = airList.map((i) => i.pm10Value).filter(isValidNumber).map(Number);
     const avg = valid.length ? Math.round(valid.reduce((a, b) => a + b, 0) / valid.length) : "-";
     $("kpi-avg-pm10").textContent = `${avg} ㎍/㎥`;
-    $("kpi-time").textContent = airList[0]?.dataTime || "실시간";
+    $("kpi-time").textContent = getLatestDataTime(airList);
 
     applyDynamicHeroTheme(sido, avg);
     updateGradeDistribution(airList);
     renderCards();
   } catch (err) {
+    if (reqId !== currentRequestId) return;
     if (retryCount < 1) {
-      return fetchAirQuality(sido, retryCount + 1);
+      return fetchAirQuality(sido, retryCount + 1, reqId);
     }
-    $("kpi-total-stations").textContent = "데이터 조회 실패";
-    $("card-grid").innerHTML = `
-      <div class="empty-state">
-        <h3>⚠️ 실시간 데이터를 불러오지 못했습니다</h3>
-        <p style="margin: 8px 0 16px; color:#dc2626; font-weight:600;">원인: ${escapeHtml(err.message)}</p>
-        <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
-          <button type="button" id="retry-api-btn" class="primary-btn small-btn">🔄 실시간 다시 불러오기</button>
-          <button type="button" id="load-fallback-btn" class="secondary-btn small-btn">📋 [오프라인 예비 샘플] 데이터로 보기</button>
-        </div>
-      </div>`;
-    $("retry-api-btn").onclick = () => fetchAirQuality(sido, 0);
-    $("load-fallback-btn").onclick = () => loadFallbackData(sido);
+    isApiErrorState = true;
+    failedSidoSet.add(sido);
+    resetDashboardIndicators(sido, "데이터 조회 실패");
+
+    if (activeTab === "live") {
+      $("card-grid").innerHTML = `
+        <div class="empty-state">
+          <h3>⚠️ 실시간 데이터를 불러오지 못했습니다</h3>
+          <p style="margin: 8px 0 16px; color:#dc2626; font-weight:600;">원인: ${escapeHtml(err.message)}</p>
+          <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+            <button type="button" id="retry-api-btn" class="primary-btn small-btn">🔄 실시간 다시 불러오기</button>
+            <button type="button" id="load-fallback-btn" class="secondary-btn small-btn">📋 [오프라인 테스트용 샘플] 보기 (저장·비교 비활성)</button>
+          </div>
+        </div>`;
+      $("retry-api-btn").onclick = () => fetchAirQuality(sido, 0);
+      $("load-fallback-btn").onclick = () => loadFallbackData(sido);
+    }
   }
 }
 
 function loadFallbackData(sido) {
+  isApiErrorState = false;
+  isFallbackMode = true;
   const sample = [
-    { sidoName: sido, stationName: "강남구", pm10Value: "28", pm25Value: "14", pm10Grade: "1", o3Value: "0.032", khaiValue: "52", dataTime: "[예비 샘플] 오프라인 데이터" },
-    { sidoName: sido, stationName: "마포구", pm10Value: "45", pm25Value: "22", pm10Grade: "2", o3Value: "0.041", khaiValue: "68", dataTime: "[예비 샘플] 오프라인 데이터" },
-    { sidoName: sido, stationName: "성동구", pm10Value: "24", pm25Value: "11", pm10Grade: "1", o3Value: "0.029", khaiValue: "48", dataTime: "[예비 샘플] 오프라인 데이터" },
-    { sidoName: sido, stationName: "종로구", pm10Value: "88", pm25Value: "41", pm10Grade: "3", o3Value: "0.055", khaiValue: "112", dataTime: "[예비 샘플] 오프라인 데이터" }
+    { sidoName: sido, stationName: `${sido} 샘플측정소 A`, pm10Value: "28", pm25Value: "14", pm10Grade: "1", o3Value: "0.032", khaiValue: "52", dataTime: "[예비 샘플] 실제 측정값 아님", isSample: true },
+    { sidoName: sido, stationName: `${sido} 샘플측정소 B`, pm10Value: "45", pm25Value: "22", pm10Grade: "2", o3Value: "0.041", khaiValue: "68", dataTime: "[예비 샘플] 실제 측정값 아님", isSample: true },
+    { sidoName: sido, stationName: `${sido} 샘플측정소 C`, pm10Value: "88", pm25Value: "41", pm10Grade: "3", o3Value: "0.055", khaiValue: "112", dataTime: "[예비 샘플] 실제 측정값 아님", isSample: true }
   ];
-  airList = sample.sort((a, b) => a.stationName.localeCompare(b.stationName, "ko"));
-  $("kpi-sido").textContent = `${sido} [예비 샘플]`;
-  $("kpi-total-stations").textContent = `샘플 ${airList.length}개 표시 (실시간 아님)`;
-  $("kpi-avg-pm10").textContent = "46 ㎍/㎥";
+  airList = sample;
+  $("kpi-sido").textContent = `${sido} [샘플 모드]`;
+  $("kpi-total-stations").textContent = `테스트용 샘플 ${airList.length}개 (실시간 아님)`;
+  $("kpi-avg-pm10").textContent = "54 ㎍/㎥ (샘플)";
   $("kpi-time").textContent = "[예비 샘플 데이터]";
-  applyDynamicHeroTheme(sido, 46);
+  applyDynamicHeroTheme(sido, null, `⚠️ [${sido}] 오프라인 테스트용 샘플 모드 (실시간 데이터 아님)`);
   updateGradeDistribution(airList);
   renderCards();
 }
 
-// ④ 관심 측정소 탭 진입 시 다른 시·도의 저장된 측정소도 최신 API 수치로 자동 갱신
 async function refreshSavedStationsLiveData() {
   const favItems = Object.values(favorites);
   if (favItems.length === 0) return;
   const sidosToFetch = [...new Set(favItems.map((f) => f.sidoName).filter(Boolean))];
   for (const s of sidosToFetch) {
     try {
-      const body = await requestSidoPage(s, 1, 100);
-      const arr = body.items ? (Array.isArray(body.items) ? body.items : [body.items]) : [];
-      arr.forEach((item) => {
+      const items = await fetchAllSidoStations(s);
+      failedSidoSet.delete(s);
+      items.forEach((item) => {
         latestAirMap[getStationKey(item)] = item;
       });
     } catch {
-      // 개별 시·도 조회 실패 시 기존 캐시 또는 저장값 폴백 유지
+      failedSidoSet.add(s);
     }
   }
   if (activeTab === "saved") renderCards();
@@ -501,6 +577,10 @@ function getStationKey(item) {
 }
 
 function toggleCompare(item) {
+  if (item.isSample || isFallbackMode) {
+    showToast("샘플 데이터는 비교 기능에서 제외됩니다.");
+    return;
+  }
   const key = getStationKey(item);
   const idx = compareList.findIndex((c) => c.key === key);
   if (idx >= 0) {
@@ -604,37 +684,57 @@ $("open-compare-modal-btn").onclick = () => {
 $("compare-modal-close-btn").onclick = () => $("compare-modal").classList.add("hidden");
 $("compare-modal").onclick = (e) => { if (e.target === $("compare-modal")) $("compare-modal").classList.add("hidden"); };
 
-// ④ Firebase에는 식별자·메모·등록시각만 저장 (수치는 실시간 API 연동)
 async function toggleFavorite(item) {
   if (!currentUser) return;
+  if (item.isSample || isFallbackMode) {
+    showToast("테스트용 샘플 측정소는 관심 목록에 저장할 수 없습니다.");
+    return;
+  }
   const key = getStationKey(item);
   const targetRef = ref(db, `air_users/${currentUser.uid}/favorites/${key}`);
-  if (favorites[key]) {
-    await remove(targetRef);
-    showToast(`'${item.stationName}' 관심 목록에서 삭제되었습니다.`);
-  } else {
-    await set(targetRef, {
-      key,
-      sidoName: item.sidoName || selectedSido,
-      stationName: item.stationName,
-      memo: "",
-      savedAt: new Date().toISOString()
-    });
-    showToast(`'${item.stationName}' 관심 측정소에 저장되었습니다!`);
+  try {
+    if (favorites[key]) {
+      await remove(targetRef);
+      showToast(`'${item.stationName}' 관심 목록에서 삭제되었습니다.`);
+    } else {
+      await set(targetRef, {
+        key,
+        sidoName: item.sidoName || selectedSido,
+        stationName: item.stationName,
+        memo: "",
+        savedAt: new Date().toISOString()
+      });
+      showToast(`'${item.stationName}' 관심 측정소에 저장되었습니다!`);
+    }
+  } catch (err) {
+    showToast(`관심 측정소 처리 실패: ${err.message}`);
   }
 }
 
 function renderCards() {
+  if (activeTab === "live" && isApiErrorState) return;
+
   let rawSource = [];
   if (activeTab === "live") {
     rawSource = airList;
   } else {
-    // ④ 저장된 식별 정보에 최신 실시간 수치를 결합
     rawSource = Object.values(favorites).map((fav) => {
       const live = latestAirMap[fav.key];
-      return live
-        ? { ...live, memo: fav.memo, isLiveSynced: true }
-        : { ...fav, pm10Value: "-", pm25Value: "-", o3Value: "-", khaiValue: "-", dataTime: "실시간 수치 동기화 대기중", isLiveSynced: false };
+      const hasFailed = failedSidoSet.has(fav.sidoName);
+      if (live && !hasFailed) {
+        return { ...live, memo: fav.memo };
+      }
+      if (live && hasFailed) {
+        return { ...live, memo: fav.memo, dataTime: `이전 관측값 (${live.dataTime || "-"}) · 최신 정보 조회 실패` };
+      }
+      return {
+        ...fav,
+        pm10Value: "-",
+        pm25Value: "-",
+        o3Value: "-",
+        khaiValue: "-",
+        dataTime: hasFailed ? "최신 정보 조회 실패" : "실시간 수치 불러오는 중..."
+      };
     });
   }
 
@@ -646,7 +746,6 @@ function renderCards() {
 
   const filtered = source.filter((item) => {
     const key = getStationKey(item);
-    // ⑥ 실시간 탭에서도 Firebase에 저장된 사용자 메모(favorites[key]?.memo)를 함께 검색
     const userMemo = (favorites[key]?.memo || item.memo || "").toLowerCase();
     const matchChosung = selectedChosung === "전체" || getInitialChosung(item.stationName) === selectedChosung;
     const matchKw = !kw ||
@@ -670,6 +769,7 @@ function renderCards() {
     const key = getStationKey(item);
     const saved = favorites[key];
     const inCompare = compareList.some((c) => c.key === key);
+    const isSampleItem = Boolean(item.isSample || isFallbackMode);
     const gradeCode = resolveGrade(item);
     const meta = GRADE_INFO[gradeCode] || GRADE_INFO["NONE"];
 
@@ -679,17 +779,17 @@ function renderCards() {
     card.innerHTML = `
       <div class="air-card-top">
         <div>
-          <span class="sido-chip">${escapeHtml(item.sidoName || selectedSido)}</span>
+          <span class="sido-chip">${escapeHtml(item.sidoName || selectedSido)}${isSampleItem ? " · 샘플" : ""}</span>
           <h3 class="station-name">${escapeHtml(item.stationName)}</h3>
         </div>
         <div class="card-action-btns">
-          <button type="button" class="fav-star-btn ${saved ? "active" : ""}">${saved ? "⭐ 저장됨" : "☆ 관심등록"}</button>
-          <button type="button" class="compare-toggle-btn ${inCompare ? "active" : ""}">${inCompare ? "✓ 비교중" : "⚖️ 비교담기"}</button>
+          <button type="button" class="fav-star-btn ${saved ? "active" : ""}" ${isSampleItem ? "disabled title='샘플 데이터 저장 불가'" : ""}>${saved ? "⭐ 저장됨" : "☆ 관심등록"}</button>
+          <button type="button" class="compare-toggle-btn ${inCompare ? "active" : ""}" ${isSampleItem ? "disabled title='샘플 데이터 비교 불가'" : ""}>${inCompare ? "✓ 비교중" : "⚖️ 비교담기"}</button>
         </div>
       </div>
       <div class="grade-banner" style="background:${meta.bg}; color:${meta.color}">
         <span class="grade-emoji">${meta.emoji}</span>
-        <div><strong>미세먼지 ${meta.label}</strong><small>${meta.tip}</small></div>
+        <div><strong>${isSampleItem ? "[샘플] " : ""}미세먼지 ${meta.label}</strong><small>${isSampleItem ? "오프라인 테스트용 샘플 수치입니다." : meta.tip}</small></div>
       </div>
       <div class="metrics-grid">
         <div class="metric-box"><span>미세먼지(PM10)</span><strong>${escapeHtml(item.pm10Value || "-")} ㎍/㎥</strong></div>
@@ -697,7 +797,7 @@ function renderCards() {
         <div class="metric-box"><span>오존(O₃)</span><strong>${escapeHtml(item.o3Value || "-")} ppm</strong></div>
         <div class="metric-box"><span>통합대기지수</span><strong>${escapeHtml(item.khaiValue || "-")}</strong></div>
       </div>
-      ${saved?.memo ? `<div class="saved-memo-preview"><p>📝 "${escapeHtml(saved.memo)}"</p></div>` : `<div class="card-footer-hint">측정 시각: ${escapeHtml(item.dataTime || "-")} · 클릭하여 가이드 및 메모</div>`}
+      ${saved?.memo ? `<div class="saved-memo-preview"><p>📝 "${escapeHtml(saved.memo)}"</p></div>` : `<div class="card-footer-hint">측정 시각: ${escapeHtml(item.dataTime || "-")} · 클릭하여 상세 보기</div>`}
     `;
     card.querySelector(".fav-star-btn").onclick = (e) => {
       e.stopPropagation();
@@ -712,11 +812,19 @@ function renderCards() {
   });
 }
 
-// ③ 측정값 없음(미측정)일 때 행동 가이드도 별도 안내
 function buildActionGuide(item) {
+  if (item.isSample || isFallbackMode) {
+    return `
+      <h4>🧭 맞춤 행동 가이드 (비활성)</h4>
+      <p class="guide-summary">⚠️ 현재 오프라인 테스트용 샘플 데이터 표시 중이므로 실제 행동 가이드는 제공되지 않습니다.</p>
+    `;
+  }
+
   const hasPm10 = isValidNumber(item.pm10Value);
   const hasPm25 = isValidNumber(item.pm25Value);
-  if (!hasPm10 && !hasPm25) {
+  const hasO3 = isValidNumber(item.o3Value);
+
+  if (!hasPm10 && !hasPm25 && !hasO3) {
     return `
       <h4>🧭 실시간 수치 기반 맞춤 행동 가이드</h4>
       <div class="guide-badges">
@@ -724,24 +832,38 @@ function buildActionGuide(item) {
         <div class="guide-pill"><span>마스크 추천</span><strong>⚪ 판단 보류</strong></div>
         <div class="guide-pill"><span>야외 활동</span><strong>⚪ 인근 확인</strong></div>
       </div>
-      <p class="guide-summary">해당 측정소의 미세먼지 수치가 현재 미측정 상태입니다. 인접 측정소의 대기질 등급을 참고해 주세요.</p>
+      <p class="guide-summary">해당 측정소의 대기질 수치가 현재 미측정 상태입니다. 인접 측정소의 등급을 참고해 주세요.</p>
     `;
   }
 
-  const pm10 = hasPm10 ? Number(item.pm10Value) : 0;
-  const pm25 = hasPm25 ? Number(item.pm25Value) : 0;
-  const o3 = isValidNumber(item.o3Value) ? Number(item.o3Value) : 0;
-  const isBad = pm10 > 80 || pm25 > 35;
-  const isVeryBad = pm10 > 150 || pm25 > 75;
+  const pm10 = hasPm10 ? Number(item.pm10Value) : null;
+  const pm25 = hasPm25 ? Number(item.pm25Value) : null;
+  const o3 = hasO3 ? Number(item.o3Value) : null;
 
-  const vent = isVeryBad ? "🚫 환기 자제" : isBad ? "⚠️ 10분 이내 환기" : "✅ 자연 환기 권장";
-  const mask = isVeryBad ? "😷 KF94 필수" : isBad ? "😷 KF80/94 권장" : "😊 착용 불필요";
-  const outdoor = o3 >= 0.09 ? "☀️ 오후 야외 주의" : isBad ? "🏃 격렬한 운동 자제" : "🌳 야외 활동 적합";
-  const summary = isVeryBad
+  const isVeryBad = (pm10 !== null && pm10 > 150) || (pm25 !== null && pm25 > 75);
+  const isBad = (pm10 !== null && pm10 > 80) || (pm25 !== null && pm25 > 35);
+  const isO3High = o3 !== null && o3 >= 0.09;
+  const hasPartialMissing = !hasPm10 || !hasPm25 || !hasO3;
+
+  const vent = (!hasPm10 && !hasPm25) ? "⚪ 판단 제한" : isVeryBad ? "🚫 환기 자제" : isBad ? "⚠️ 10분 이내 환기" : "✅ 자연 환기 권장";
+  const mask = (!hasPm10 && !hasPm25) ? "⚪ 판단 제한" : isVeryBad ? "😷 KF94 필수" : isBad ? "😷 KF80/94 권장" : "😊 착용 불필요";
+  const outdoor = isO3High ? "☀️ 오존 주의(야외 자제)" : isBad ? "🏃 격렬한 운동 자제" : (!hasPm10 && !hasPm25 && !hasO3) ? "⚪ 판단 제한" : "🌳 야외 활동 적합";
+
+  const missingLabels = [
+    !hasPm10 ? "PM10" : null,
+    !hasPm25 ? "PM2.5" : null,
+    !hasO3 ? "O₃" : null
+  ].filter(Boolean).join(", ");
+
+  const baseSummary = isVeryBad
     ? "미세먼지·초미세먼지 농도가 매우 높습니다. 창문을 닫고 공기청정기를 가동하세요."
     : isBad
     ? "대기질이 나쁨 수준입니다. 외출 시 보건용 마스크를 착용하고 귀가 후 손을 씻으세요."
-    : "전반적으로 쾌적한 대기 상태입니다. 실내 환기와 가벼운 야외 산책을 추천합니다.";
+    : isO3High
+    ? "오존 농도가 높습니다. 햇볕이 강한 오후 시간대 야외 활동을 자제하세요."
+    : "확인된 수치 기준 전반적으로 양호한 대기 상태입니다.";
+
+  const limitNote = hasPartialMissing ? ` (※ ${missingLabels} 항목이 미측정 상태이므로 종합 판단에 일부 제한이 있습니다.)` : "";
 
   return `
     <h4>🧭 실시간 수치 기반 맞춤 행동 가이드</h4>
@@ -750,7 +872,7 @@ function buildActionGuide(item) {
       <div class="guide-pill"><span>마스크 추천</span><strong>${mask}</strong></div>
       <div class="guide-pill"><span>야외 활동</span><strong>${outdoor}</strong></div>
     </div>
-    <p class="guide-summary">${summary}</p>
+    <p class="guide-summary">${baseSummary}${limitNote}</p>
   `;
 }
 
@@ -758,7 +880,9 @@ function openModal(item) {
   modalStation = item;
   const key = getStationKey(item);
   const saved = favorites[key];
-  $("modal-sido-tag").textContent = `${item.sidoName || selectedSido} 측정소`;
+  const isSampleItem = Boolean(item.isSample || isFallbackMode);
+
+  $("modal-sido-tag").textContent = `${item.sidoName || selectedSido} 측정소${isSampleItem ? " (샘플)" : ""}`;
   $("modal-station-title").textContent = `${item.stationName} 실시간 대기 상세`;
   $("modal-data-time").textContent = `관측 시각: ${item.dataTime || "정보 없음"}`;
   $("modal-metrics").innerHTML = `
@@ -769,7 +893,10 @@ function openModal(item) {
   `;
   $("modal-action-guide").innerHTML = buildActionGuide(item);
   $("memo-textarea").value = saved?.memo || "";
-  $("modal-fav-btn").textContent = saved ? "🗑️ 관심 목록에서 삭제" : "⭐ 관심 측정소 등록";
+  $("memo-textarea").disabled = isSampleItem;
+  $("modal-fav-btn").disabled = isSampleItem;
+  $("modal-save-memo-btn").disabled = isSampleItem;
+  $("modal-fav-btn").textContent = isSampleItem ? "샘플 저장 불가" : (saved ? "🗑️ 관심 목록에서 삭제" : "⭐ 관심 측정소 등록");
   $("detail-modal").classList.remove("hidden");
 }
 
@@ -784,22 +911,30 @@ $("modal-fav-btn").onclick = async () => {
 
 $("modal-save-memo-btn").onclick = async () => {
   if (!currentUser || !modalStation) return;
+  if (modalStation.isSample || isFallbackMode) {
+    showToast("샘플 데이터에는 메모를 저장할 수 없습니다.");
+    return;
+  }
   const key = getStationKey(modalStation);
   const targetRef = ref(db, `air_users/${currentUser.uid}/favorites/${key}`);
   const memoText = $("memo-textarea").value.trim();
 
-  if (favorites[key]) {
-    await update(targetRef, { memo: memoText });
-  } else {
-    await set(targetRef, {
-      key,
-      sidoName: modalStation.sidoName || selectedSido,
-      stationName: modalStation.stationName,
-      memo: memoText,
-      savedAt: new Date().toISOString()
-    });
+  try {
+    if (favorites[key]) {
+      await update(targetRef, { memo: memoText });
+    } else {
+      await set(targetRef, {
+        key,
+        sidoName: modalStation.sidoName || selectedSido,
+        stationName: modalStation.stationName,
+        memo: memoText,
+        savedAt: new Date().toISOString()
+      });
+    }
+    showToast("측정소 한줄 메모가 저장되었습니다!");
+    $("detail-modal").classList.add("hidden");
+  } catch (err) {
+    showToast(`메모 저장 실패: ${err.message}`);
   }
-  showToast("측정소 한줄 메모가 저장되었습니다!");
-  $("detail-modal").classList.add("hidden");
 };
 // END
