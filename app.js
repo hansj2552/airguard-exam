@@ -298,11 +298,16 @@ function renderChosungButtons(sourceList) {
   });
 }
 
-async function fetchAirQuality(sido) {
-  $("card-grid").innerHTML = `<div class="empty-state"><h3>📡 ${sido} 실시간 측정 데이터를 불러오는 중...</h3></div>`;
+async function fetchAirQuality(sido, retryCount = 0) {
+  $("card-grid").innerHTML = `<div class="empty-state"><h3>📡 ${sido} 실시간 측정 데이터를 불러오는 중...</h3><p>${retryCount > 0 ? "공공데이터포털 서버 응답 지연으로 자동 재시도 중입니다..." : "잠시만 기다려 주세요."}</p></div>`;
   try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
     const url = `https://apis.data.go.kr/B552584/ArpltnInforInqireSvc/getCtprvnRltmMesureDnsty?serviceKey=${SERVICE_KEY}&returnType=json&numOfRows=60&pageNo=1&sidoName=${encodeURIComponent(sido)}&ver=1.0`;
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+
+    if (!res.ok) throw new Error(`서버 응답 지연 (${res.status})`);
     const json = await res.json();
     const items = json?.response?.body?.items || [];
     const list = Array.isArray(items) ? items : [items];
@@ -320,8 +325,38 @@ async function fetchAirQuality(sido) {
     updateGradeDistribution(airList);
     renderCards();
   } catch (err) {
-    $("card-grid").innerHTML = `<div class="empty-state"><h3>데이터를 불러오지 못했습니다.</h3><p>${err.message}</p></div>`;
+    if (retryCount < 1) {
+      return fetchAirQuality(sido, retryCount + 1);
+    }
+    $("card-grid").innerHTML = `
+      <div class="empty-state">
+        <h3>⚠️ 에어코리아 API 서버 응답이 지연되고 있습니다 (504 Timeout)</h3>
+        <p style="margin: 8px 0 16px;">공공데이터포털 서버 일시 과부하입니다. 아래 버튼으로 다시 시도하거나 임시 샘플 데이터로 기능을 확인할 수 있습니다.</p>
+        <div style="display:flex; gap:10px; justify-content:center;">
+          <button type="button" id="retry-api-btn" class="primary-btn small-btn">🔄 실시간 다시 불러오기</button>
+          <button type="button" id="load-fallback-btn" class="secondary-btn small-btn">📋 예비 샘플 데이터로 보기</button>
+        </div>
+      </div>`;
+    $("retry-api-btn").onclick = () => fetchAirQuality(sido, 0);
+    $("load-fallback-btn").onclick = () => loadFallbackData(sido);
   }
+}
+
+function loadFallbackData(sido) {
+  const sample = [
+    { sidoName: sido, stationName: "강남구", pm10Value: "28", pm25Value: "14", pm10Grade: "1", o3Value: "0.032", khaiValue: "52", dataTime: "예비 데이터" },
+    { sidoName: sido, stationName: "마포구", pm10Value: "45", pm25Value: "22", pm10Grade: "2", o3Value: "0.041", khaiValue: "68", dataTime: "예비 데이터" },
+    { sidoName: sido, stationName: "성동구", pm10Value: "24", pm25Value: "11", pm10Grade: "1", o3Value: "0.029", khaiValue: "48", dataTime: "예비 데이터" },
+    { sidoName: sido, stationName: "종로구", pm10Value: "88", pm25Value: "41", pm10Grade: "3", o3Value: "0.055", khaiValue: "112", dataTime: "예비 데이터" }
+  ];
+  airList = sample.sort((a, b) => a.stationName.localeCompare(b.stationName, "ko"));
+  $("kpi-sido").textContent = `${sido} (예비)`;
+  $("kpi-total-stations").textContent = `총 ${airList.length}개 측정소 (API 지연 대체)`;
+  $("kpi-avg-pm10").textContent = "46 ㎍/㎥";
+  $("kpi-time").textContent = "API 지연 대체 모드";
+  applyDynamicHeroTheme(sido, 46);
+  updateGradeDistribution(airList);
+  renderCards();
 }
 
 function getStationKey(item) {
