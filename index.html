@@ -75,22 +75,43 @@
     </header>
 
     <main class="main-container">
-      <!-- KPI 요약 -->
-      <section id="kpi-strip" class="kpi-strip">
-        <div class="kpi-card">
-          <span class="kpi-label">조회 지역</span>
-          <strong id="kpi-sido" class="kpi-value">서울</strong>
-          <span id="kpi-total-stations" class="kpi-sub">측정소 불러오는 중...</span>
+      <!-- KPI 요약 + 등급 비율 현황 바 -->
+      <section id="kpi-section">
+        <div id="kpi-strip" class="kpi-strip">
+          <div class="kpi-card">
+            <span class="kpi-label">조회 지역</span>
+            <strong id="kpi-sido" class="kpi-value">서울</strong>
+            <span id="kpi-total-stations" class="kpi-sub">측정소 불러오는 중...</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">평균 미세먼지(PM10)</span>
+            <strong id="kpi-avg-pm10" class="kpi-value">- ㎍/㎥</strong>
+            <span id="kpi-sub-avg" class="kpi-sub">실시간 관측 평균치</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">최신 관측 시각</span>
+            <strong id="kpi-time" class="kpi-value small">-</strong>
+            <span class="kpi-sub">한국환경공단 제공</span>
+          </div>
         </div>
-        <div class="kpi-card">
-          <span class="kpi-label">평균 미세먼지(PM10)</span>
-          <strong id="kpi-avg-pm10" class="kpi-value">- ㎍/㎥</strong>
-          <span id="kpi-sub-avg" class="kpi-sub">실시간 관측 평균치</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">최신 관측 시각</span>
-          <strong id="kpi-time" class="kpi-value small">-</strong>
-          <span class="kpi-sub">한국환경공단 제공</span>
+
+        <!-- 1번 기능: 시·도별 대기질 등급 분포 비율 바 -->
+        <div id="grade-dist-card" class="dist-card">
+          <div class="dist-header">
+            <strong>📊 실시간 대기질 등급 분포 현황</strong>
+            <div id="dist-legend" class="dist-legend">
+              <span><i class="dot good"></i>좋음 0곳</span>
+              <span><i class="dot normal"></i>보통 0곳</span>
+              <span><i class="dot bad"></i>나쁨 0곳</span>
+              <span><i class="dot very-bad"></i>매우나쁨 0곳</span>
+            </div>
+          </div>
+          <div class="dist-bar-track">
+            <div id="bar-good" class="dist-seg good" style="width: 0%"></div>
+            <div id="bar-normal" class="dist-seg normal" style="width: 0%"></div>
+            <div id="bar-bad" class="dist-seg bad" style="width: 0%"></div>
+            <div id="bar-very-bad" class="dist-seg very-bad" style="width: 0%"></div>
+          </div>
         </div>
       </section>
 
@@ -123,7 +144,7 @@
     </main>
   </div>
 
-  <!-- 상세 및 한줄 메모 모달 -->
+  <!-- 상세 및 맞춤 행동 가이드 + 한줄 메모 모달 -->
   <div id="detail-modal" class="modal-backdrop hidden">
     <div class="modal-box">
       <button type="button" id="modal-close-btn" class="modal-close">✕</button>
@@ -132,6 +153,9 @@
         <h2 id="modal-station-title">측정소명</h2>
         <p id="modal-data-time" class="modal-info">관측 시각: -</p>
         <div id="modal-metrics" class="metrics-grid modal-metrics"></div>
+
+        <!-- 2번 기능: 환기 · 마스크 · 야외활동 자동 추천 가이드 -->
+        <div id="modal-action-guide" class="action-guide-box"></div>
 
         <div class="memo-editor-box">
           <h4>📝 나만의 동네 공기질 · 외출 한줄 메모</h4>
