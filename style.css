@@ -46,13 +46,27 @@ body { background-color: #f1f5f9; color: #1e293b; }
 .count-badge { background: #f59e0b; color: #fff; font-size: 12px; padding: 2px 8px; border-radius: 999px; }
 
 .main-container { max-width: 1240px; margin: 0 auto; padding: 26px 20px 60px; }
-.kpi-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 22px; }
+.kpi-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 16px; }
 .kpi-card { background: #fff; padding: 18px 22px; border-radius: 14px; box-shadow: 0 3px 12px rgba(15,23,42,0.05); display: flex; flex-direction: column; gap: 4px; }
 .kpi-label { font-size: 12px; font-weight: 700; color: #64748b; }
 .kpi-value { font-size: 24px; font-weight: 800; color: #0f172a; }
 .kpi-value.small { font-size: 18px; padding-top: 4px; }
 .kpi-sub { font-size: 12px; color: #94a3b8; }
 
+/* 1번 기능: 등급 분포 비율 바 */
+.dist-card { background: #fff; padding: 16px 22px; border-radius: 14px; box-shadow: 0 3px 12px rgba(15,23,42,0.05); margin-bottom: 22px; }
+.dist-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 13px; color: #334155; }
+.dist-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; font-weight: 600; color: #475569; }
+.dist-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.dot.good, .dist-seg.good { background: #10b981; }
+.dot.normal, .dist-seg.normal { background: #3b82f6; }
+.dot.bad, .dist-seg.bad { background: #f59e0b; }
+.dot.very-bad, .dist-seg.very-bad { background: #ef4444; }
+.dist-bar-track { width: 100%; height: 12px; background: #e2e8f0; border-radius: 999px; overflow: hidden; display: flex; }
+.dist-seg { height: 100%; transition: width 0.45s ease; }
+
+/* 필터 바 */
 .control-bar { background: #fff; padding: 18px 22px; border-radius: 16px; box-shadow: 0 4px 16px rgba(15,23,42,0.05); display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; margin-bottom: 26px; }
 .control-item { display: flex; flex-direction: column; gap: 6px; }
 .control-item label { font-size: 12px; font-weight: 700; color: #64748b; }
@@ -86,15 +100,24 @@ body { background-color: #f1f5f9; color: #1e293b; }
 .card-footer-hint { font-size: 12px; color: #64748b; padding-top: 6px; border-top: 1px solid #f1f5f9; }
 .empty-state { grid-column: 1 / -1; background: #fff; border-radius: 16px; padding: 60px 20px; text-align: center; }
 
-/* 모달 */
+/* 모달 & 2번 기능 행동 가이드 */
 .modal-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.6); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 1000; }
-.modal-box { background: #fff; width: 100%; max-width: 500px; border-radius: 20px; position: relative; box-shadow: 0 25px 50px rgba(0,0,0,0.3); }
+.modal-box { background: #fff; width: 100%; max-width: 520px; max-height: 92vh; overflow-y: auto; border-radius: 20px; position: relative; box-shadow: 0 25px 50px rgba(0,0,0,0.3); }
 .modal-close { position: absolute; top: 16px; right: 16px; width: 32px; height: 32px; border-radius: 50%; border: none; background: #f1f5f9; cursor: pointer; }
 .modal-body { padding: 28px 24px; }
 .type-tag { display: inline-block; background: #e0f2fe; color: #0284c7; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 8px; margin-bottom: 8px; }
 .modal-body h2 { font-size: 22px; margin-bottom: 6px; }
-.modal-info { font-size: 13px; color: #64748b; margin-bottom: 16px; }
-.modal-metrics { margin-bottom: 18px; }
+.modal-info { font-size: 13px; color: #64748b; margin-bottom: 14px; }
+.modal-metrics { margin-bottom: 16px; }
+
+.action-guide-box { background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; }
+.action-guide-box h4 { font-size: 14px; color: #0369a1; margin-bottom: 10px; }
+.guide-badges { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
+.guide-pill { background: #fff; border-radius: 9px; padding: 8px 10px; text-align: center; border: 1px solid #e0f2fe; }
+.guide-pill span { display: block; font-size: 11px; color: #64748b; margin-bottom: 3px; }
+.guide-pill strong { font-size: 12px; color: #0f172a; }
+.guide-summary { font-size: 12px; color: #334155; line-height: 1.45; }
+
 .memo-editor-box { padding-top: 16px; border-top: 1px solid #e2e8f0; }
 .memo-editor-box h4 { font-size: 15px; margin-bottom: 10px; }
 .memo-editor-box textarea { width: 100%; padding: 12px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 14px; margin-bottom: 14px; }
